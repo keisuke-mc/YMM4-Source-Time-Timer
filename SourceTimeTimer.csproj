@@ -4,6 +4,7 @@
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
     <AssemblyName>YMM4-Source-Time-Timer</AssemblyName>
     <RootNamespace>YMM4SourceTimeTimer</RootNamespace>
     <YMM4DirPath Condition="'$(YMM4DirPath)' == ''">$(MSBuildThisFileDirectory)..\YukkuriMovieMaker_v4\</YMM4DirPath>

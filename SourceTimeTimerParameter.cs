@@ -50,7 +50,7 @@ internal sealed class SourceTimeTimerParameter(SharedDataStore? sharedData) : Sh
     public Animation ReferenceLayer { get; } = new(0, 0, 100);
 
     [Display(Name = "表示オフセット")]
-    [AnimationSlider("F2", "秒", -86400, 86400)]
+    [AnimationSlider("F2", "秒", -60, 60)]
     public Animation OffsetSeconds { get; } = new(0, -86400, 86400);
 
     [Display(Name = "表示形式")]
