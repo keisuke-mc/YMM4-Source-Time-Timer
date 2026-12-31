@@ -1,5 +1,5 @@
-using System.ComponentModel;
 using System.Globalization;
+using System.Reflection;
 using Vortice.Direct2D1;
 using Vortice.DirectWrite;
 using Vortice.Mathematics;
@@ -21,10 +21,7 @@ internal sealed class SourceTimeTimerSource : IShapeSource
     private ID2D1SolidColorBrush? _brush;
     private MediaColor _brushColor;
     private VideoItem? _cachedVideo;
-    private double[]? _elapsedSeconds;
-    private int _cachedFps;
-    private int _cachedLength;
-    private bool _rateCacheDirty = true;
+    private Func<TimeSpan, int, int, TimeSpan, TimeSpan, TimeSpan>? _getSourceTime;
     private bool _hasLastValue;
     private double _lastSourceSeconds;
     private string? _lastText;
@@ -155,44 +152,52 @@ internal sealed class SourceTimeTimerSource : IShapeSource
             return false;
         }
 
-        EnsureRateCache(video, fps);
-        var relativeFrame = Math.Clamp(timelineFrame - video.Frame, 0, video.Length);
-        seconds = video.ContentOffset.TotalSeconds + _elapsedSeconds![relativeFrame];
+        var videoLength = video.Length;
+        var relativeFrame = Math.Clamp(timelineFrame - video.Frame, 0, videoLength);
+        var itemTime = TimeSpan.FromSeconds((double)relativeFrame / fps);
+        seconds = GetVideoSourceTime(video, itemTime, videoLength, fps).TotalSeconds;
         return true;
     }
 
-    private void EnsureRateCache(VideoItem video, int fps)
+    private TimeSpan GetVideoSourceTime(VideoItem video, TimeSpan itemTime, int videoLength, int fps)
     {
-        if (ReferenceEquals(_cachedVideo, video) &&
-            _cachedFps == fps &&
-            _cachedLength == video.Length &&
-            !_rateCacheDirty &&
-            _elapsedSeconds is not null)
+        if (!ReferenceEquals(_cachedVideo, video) || _getSourceTime is null)
         {
-            return;
+            ClearRateCache();
+
+            var property = FindPropertyInHierarchy(typeof(VideoItem), "PlaybackRateMap")
+                ?? throw new NotSupportedException("YMM4の動画再生位置APIが見つかりません。");
+            var playbackRateMap = property.GetValue(video)
+                ?? throw new InvalidOperationException("YMM4の動画再生位置マップを取得できません。");
+            var method = playbackRateMap.GetType().GetMethod(
+                "GetSourceTime",
+                [typeof(TimeSpan), typeof(int), typeof(int), typeof(TimeSpan), typeof(TimeSpan)])
+                ?? throw new NotSupportedException("YMM4の動画再生位置変換APIが見つかりません。");
+
+            _getSourceTime = (Func<TimeSpan, int, int, TimeSpan, TimeSpan, TimeSpan>)method.CreateDelegate(
+                typeof(Func<TimeSpan, int, int, TimeSpan, TimeSpan, TimeSpan>),
+                playbackRateMap);
+            _cachedVideo = video;
         }
 
-        ClearRateCache();
-        _cachedVideo = video;
-        _cachedFps = fps;
-        _cachedLength = video.Length;
-        _cachedVideo.PropertyChanged += OnVideoChanged;
-        _cachedVideo.PlaybackRate2.PropertyChanged += OnPlaybackRateChanged;
-
-        var elapsed = new double[video.Length + 1];
-        for (var frame = 0; frame < video.Length; frame++)
-        {
-            var rate = video.PlaybackRate2.GetValue(frame, video.Length, fps);
-            elapsed[frame + 1] = elapsed[frame] + ToSecondsPerFrame(rate, fps);
-        }
-
-        _elapsedSeconds = elapsed;
-        _rateCacheDirty = false;
+        return _getSourceTime(itemTime, videoLength, fps, video.ContentOffset, video.ContentLength);
     }
 
-    private void OnVideoChanged(object? sender, PropertyChangedEventArgs args) => _rateCacheDirty = true;
+    private static PropertyInfo? FindPropertyInHierarchy(Type type, string propertyName)
+    {
+        for (var current = type; current is not null; current = current.BaseType)
+        {
+            var property = current.GetProperty(
+                propertyName,
+                BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+            if (property is not null)
+            {
+                return property;
+            }
+        }
 
-    private void OnPlaybackRateChanged(object? sender, PropertyChangedEventArgs args) => _rateCacheDirty = true;
+        return null;
+    }
 
     private static int? ResolveVideoLayer(IEnumerable<int> videoLayers, int timerLayer, int requestedLayer)
     {
@@ -207,20 +212,10 @@ internal sealed class SourceTimeTimerSource : IShapeSource
             .Max();
     }
 
-    private static double ToSecondsPerFrame(double playbackRate, int fps) =>
-        playbackRate / 100d / fps;
-
     private void ClearRateCache()
     {
-        if (_cachedVideo is not null)
-        {
-            _cachedVideo.PropertyChanged -= OnVideoChanged;
-            _cachedVideo.PlaybackRate2.PropertyChanged -= OnPlaybackRateChanged;
-        }
-
         _cachedVideo = null;
-        _elapsedSeconds = null;
-        _rateCacheDirty = true;
+        _getSourceTime = null;
     }
 
     private void DrawText(string text, string font, float fontSize, MediaColor color)
